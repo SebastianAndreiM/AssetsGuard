@@ -3,8 +3,7 @@ import json
 import re
 
 # --- 1. CONFIGURARE API ---
-# TODO: pune aici cheia ta reală
-genai.configure(api_key="AIzaSyDTSBxsp9_49gAi9zLesAm3aokHWcipdJo")
+genai.configure(api_key="")
 
 generation_config = {
     "temperature": 0.1,

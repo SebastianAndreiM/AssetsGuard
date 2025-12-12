@@ -7,10 +7,12 @@ spring:
   application:
     name: user-service
   datasource:
-    url: ${SPRING_DATASOURCE_URL:jdbc:postgresql://localhost:5432/ph-user-db}
-    username: ${SPRING_DATASOURCE_USERNAME:postgres}
-    password: ${SPRING_DATASOURCE_PASSWORD:achim}
-    driver-class-name: org.postgresql.Driver
+    # Default to in-memory H2 so the app can start without a local Postgres.
+    # Override via SPRING_DATASOURCE_URL/USERNAME/PASSWORD to use Postgres.
+    url: ${SPRING_DATASOURCE_URL:jdbc:h2:mem:userdb;MODE=PostgreSQL;DB_CLOSE_DELAY=-1;DATABASE_TO_LOWER=TRUE}
+    username: ${SPRING_DATASOURCE_USERNAME:sa}
+    password: ${SPRING_DATASOURCE_PASSWORD:}
+    driver-class-name: ${SPRING_DATASOURCE_DRIVER:org.h2.Driver}
   jpa:
     hibernate:
       ddl-auto: update
@@ -19,6 +21,10 @@ spring:
         format_sql: true
         jdbc.time_zone: UTC
     open-in-view: false
+  h2:
+    console:
+      enabled: true
+      path: /h2-console
 
 jwt:
   secret: "change-this-very-long-secret-key-for-jwt-signing-please"
