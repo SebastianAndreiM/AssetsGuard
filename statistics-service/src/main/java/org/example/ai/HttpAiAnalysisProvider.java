@@ -2,15 +2,19 @@ package org.example.ai;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import io.github.resilience4j.circuitbreaker.CallNotPermittedException;
+import io.github.resilience4j.circuitbreaker.annotation.CircuitBreaker;
+import io.github.resilience4j.retry.annotation.Retry;
 import org.example.config.AiEngineProperties;
+import org.example.util.WebClientUtil;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.autoconfigure.condition.ConditionalOnProperty;
+import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
 import org.springframework.stereotype.Component;
 import org.springframework.web.reactive.function.client.WebClient;
 import org.springframework.web.reactive.function.client.WebClientResponseException;
-import reactor.util.retry.Retry;
 
 import java.time.Duration;
 import java.time.Instant;
@@ -19,6 +23,7 @@ import java.util.Map;
 
 /**
  * HTTP-based AI provider that calls ai-engine microservice.
+ * Includes circuit breaker, retry, and timeout protection.
  * 
  * Activated when: ai.provider=http
  */
@@ -39,12 +44,15 @@ public class HttpAiAnalysisProvider implements AiAnalysisProvider {
         this.webClient = WebClient.builder()
                 .baseUrl(properties.getBaseUrl())
                 .defaultHeader("Content-Type", MediaType.APPLICATION_JSON_VALUE)
+                .filter(WebClientUtil.correlationIdFilter())
                 .build();
         
         log.info("HttpAiAnalysisProvider initialized with base URL: {}", properties.getBaseUrl());
     }
 
     @Override
+    @CircuitBreaker(name = "ai-engine", fallbackMethod = "analyzeFallback")
+    @Retry(name = "ai-engine")
     public AiAnalysisResult analyze(AssetFacts facts) {
         String assetKey = facts.normalizedAssetKey();
         Instant startTime = Instant.now();
@@ -68,10 +76,14 @@ public class HttpAiAnalysisProvider implements AiAnalysisProvider {
                     .retrieve()
                     .bodyToMono(String.class)
                     .timeout(Duration.ofSeconds(properties.getTimeoutSeconds()))
-                    .retryWhen(Retry.fixedDelay(properties.getMaxRetries(), Duration.ofMillis(100))
+                    .retryWhen(reactor.util.retry.Retry.fixedDelay(properties.getMaxRetries(), Duration.ofMillis(500))
                             .filter(throwable -> {
-                                // Only retry on network/timeout errors, not on 4xx/5xx
-                                return !(throwable instanceof WebClientResponseException);
+                                // Only retry on network/timeout errors or 5xx, not on 4xx
+                                if (throwable instanceof WebClientResponseException e) {
+                                    HttpStatus status = HttpStatus.resolve(e.getStatusCode().value());
+                                    return status != null && status.is5xxServerError();
+                                }
+                                return true; // Retry on timeouts and network errors
                             }))
                     .block();
             
@@ -119,9 +131,16 @@ public class HttpAiAnalysisProvider implements AiAnalysisProvider {
             
         } catch (WebClientResponseException e) {
             Duration duration = Duration.between(startTime, Instant.now());
-            log.error("HTTP AI: Request failed for asset '{}' after {}ms - HTTP {}: {}", 
-                    assetKey, duration.toMillis(), e.getStatusCode(), e.getResponseBodyAsString());
-            throw new RuntimeException("AI engine returned error: " + e.getStatusCode() + " - " + e.getMessage(), e);
+            HttpStatus status = HttpStatus.resolve(e.getStatusCode().value());
+            if (status != null && status.is4xxClientError()) {
+                log.error("HTTP AI: Client error for asset '{}' after {}ms - HTTP {}: {}", 
+                        assetKey, duration.toMillis(), e.getStatusCode(), e.getResponseBodyAsString());
+                throw new RuntimeException("AI engine returned client error: " + e.getStatusCode(), e);
+            } else {
+                log.error("HTTP AI: Server error for asset '{}' after {}ms - HTTP {}: {}", 
+                        assetKey, duration.toMillis(), e.getStatusCode(), e.getResponseBodyAsString());
+                throw new RuntimeException("AI engine returned server error: " + e.getStatusCode(), e);
+            }
             
         } catch (Exception e) {
             // Check if it's a timeout exception (reactor wraps it)
@@ -134,6 +153,28 @@ public class HttpAiAnalysisProvider implements AiAnalysisProvider {
             log.error("HTTP AI: Analysis failed for asset '{}' after {}ms", assetKey, duration.toMillis(), e);
             throw new RuntimeException("AI analysis failed: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Fallback method when circuit breaker is open or service unavailable.
+     */
+    public AiAnalysisResult analyzeFallback(AssetFacts facts, Exception e) {
+        String assetKey = facts.normalizedAssetKey();
+        
+        if (e instanceof CallNotPermittedException) {
+            log.warn("HTTP AI: Circuit breaker is OPEN for asset '{}', returning fallback", assetKey);
+        } else {
+            log.warn("HTTP AI: Fallback triggered for asset '{}' due to: {}", assetKey, e.getMessage());
+        }
+        
+        // Return fallback result indicating AI is unavailable
+        Map<String, Object> fallbackPayload = new HashMap<>();
+        fallbackPayload.put("project_name", assetKey);
+        fallbackPayload.put("status", "ai_unavailable");
+        fallbackPayload.put("error", "AI service is currently unavailable");
+        fallbackPayload.put("is_valid_asset", false);
+        
+        return new AiAnalysisResult("v3", Instant.now(), fallbackPayload);
     }
     
     /**

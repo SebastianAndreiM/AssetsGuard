@@ -43,6 +43,15 @@ public class AssetReport {
     @Column
     private Instant processingStartedAt;
 
+    @Column(length = 50)
+    private String analysisVersion;  // ex: "v3", nullable for legacy reports
+
+    @Column(length = 100)
+    private String aiModel;  // ex: "gemini-2.5-flash-lite", nullable for legacy reports
+
+    @Column
+    private Instant analysisGeneratedAt;  // nullable for legacy reports
+
     @PrePersist
     protected void onCreate() {
         Instant now = Instant.now();
@@ -131,5 +140,29 @@ public class AssetReport {
 
     public void setProcessingStartedAt(Instant processingStartedAt) {
         this.processingStartedAt = processingStartedAt;
+    }
+
+    public String getAnalysisVersion() {
+        return analysisVersion;
+    }
+
+    public void setAnalysisVersion(String analysisVersion) {
+        this.analysisVersion = analysisVersion;
+    }
+
+    public String getAiModel() {
+        return aiModel;
+    }
+
+    public void setAiModel(String aiModel) {
+        this.aiModel = aiModel;
+    }
+
+    public Instant getAnalysisGeneratedAt() {
+        return analysisGeneratedAt;
+    }
+
+    public void setAnalysisGeneratedAt(Instant analysisGeneratedAt) {
+        this.analysisGeneratedAt = analysisGeneratedAt;
     }
 }

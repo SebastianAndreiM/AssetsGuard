@@ -1,6 +1,7 @@
 package org.example.scheduler;
 
 import org.example.domain.AssetReport;
+import org.example.metrics.CryptoGuardMetrics;
 import org.example.repository.AssetReportRepository;
 import org.example.service.AssetReportService;
 import org.slf4j.Logger;
@@ -21,10 +22,15 @@ public class AssetReportScheduler {
     
     private final AssetReportRepository repository;
     private final AssetReportService assetReportService;
+    private final CryptoGuardMetrics metrics;
 
-    public AssetReportScheduler(AssetReportRepository repository, AssetReportService assetReportService) {
+    public AssetReportScheduler(
+            AssetReportRepository repository, 
+            AssetReportService assetReportService,
+            CryptoGuardMetrics metrics) {
         this.repository = repository;
         this.assetReportService = assetReportService;
+        this.metrics = metrics;
     }
 
     /**
@@ -37,6 +43,7 @@ public class AssetReportScheduler {
     @Transactional
     public void hourlyRefresh() {
         log.info("Scheduler: Starting hourly refresh job");
+        metrics.recordSchedulerRun("refresh");
         Instant startTime = Instant.now();
         
         // Auto-disable if no assets exist (cost control)
@@ -80,6 +87,7 @@ public class AssetReportScheduler {
     @Transactional
     public void expiredAssetCleanup() {
         log.info("Scheduler: Starting expired asset cleanup job");
+        metrics.recordSchedulerRun("cleanup");
         Instant startTime = Instant.now();
         
         Instant expirationThreshold = Instant.now().minus(EXPIRATION_THRESHOLD);
